@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Advanced Text AI — Demo Interface</title>
+    <style>
+        :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;line-height:1.4}
+        body{max-width:900px;margin:24px auto;padding:18px;border:1px solid #eee;border-radius:8px;background:#fafafa}
+        h1{font-size:1.2rem;margin:0 0 12px}
+        .row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+        select,input[type=range]{padding:6px;border:1px solid #ccc;border-radius:6px;background:#fff}
+        textarea{width:100%;min-height:140px;padding:10px;border-radius:6px;border:1px solid #ccc;resize:vertical}
+        button{padding:8px 12px;border:none;border-radius:6px;background:#0366d6;color:#fff;cursor:pointer}
+        pre, .msg{white-space:pre-wrap;background:#fff;padding:10px;border-radius:6px;border:1px solid #e3e3e3;margin-top:8px}
+        footer{font-size:0.8rem;color:#666;margin-top:12px}
+        .controls{display:flex;gap:8px;align-items:center}
+        label{font-size:0.9rem}
+        .meta{font-size:0.85rem;color:#333}
+    </style>
+
+    <!-- MathJax for math rendering -->
+    <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+    <h1>Advanced Text AI — Demo Interface</h1>
+    <div class="meta">Choose domain, enter a question, and press Ask. Replace the API key below before use. Do not expose production keys in browser.</div>
+
+    <div class="row">
+        <label for="domain">Domain:</label>
+        <select id="domain">
+            <option value="general">General</option>
+            <option value="math">Mathematics</option>
+            <option value="politics">Politics</option>
+            <option value="philosophy">Philosophy</option>
+            <option value="religion">Religion</option>
+            <option value="education">Education / Tutoring</option>
+            <option value="code">Programming</option>
+        </select>
+
+        <div style="margin-left:auto" class="controls">
+            <label>Temperature</label>
+            <input id="temperature" type="range" min="0" max="1" step="0.05" value="0.2" />
+            <span id="tempVal">0.20</span>
+        </div>
+    </div>
+
+    <textarea id="prompt" placeholder="Enter your question or instruction here..."></textarea>
+
+    <div class="row">
+        <button id="ask">Ask</button>
+        <button id="clear">Clear</button>
+        <div style="margin-left:auto" class="meta">Model: <strong>gpt-4</strong></div>
+    </div>
+
+    <div id="conversation"></div>
+
+    <footer>Demo only — replace API key and secure it on a server for production use.</footer>
+
+<script>
+/*
+    WARNING: Storing an API key in client-side code is insecure.
+    Replace the API_KEY value by calling your own backend proxy that keeps the key secret.
+*/
+const API_KEY = "YOUR_API_KEY_HERE"; // <-- Replace with your key for local testing only
+
+const domainPrompts = {
+    general: "You are an expert assistant. Answer clearly and helpfully.",
+    math: "You are a world-class mathematician. Provide rigorous, step-by-step solutions, using LaTeX for formulas where helpful.",
+    politics: "You are an informed, neutral analyst of political systems and current affairs. Be factual, cite when possible, and present balanced perspectives.",
+    philosophy: "You are an expert philosopher. Explain ideas precisely, compare views, and clarify assumptions.",
+    religion: "You are respectful and knowledgeable about world religions. Explain doctrines, history, and interpretations carefully and sensitively.",
+    education: "You are an empathetic tutor. Explain concepts at the right level, provide examples and exercises.",
+    code: "You are a senior software engineer. Provide clear, secure, and tested code examples. Explain trade-offs."
+};
+
+const convEl = document.getElementById('conversation');
+const promptEl = document.getElementById('prompt');
+const askBtn = document.getElementById('ask');
+const clearBtn = document.getElementById('clear');
+const domainEl = document.getElementById('domain');
+const tempEl = document.getElementById('temperature');
+const tempVal = document.getElementById('tempVal');
+
+tempEl.addEventListener('input', ()=> tempVal.textContent = Number(tempEl.value).toFixed(2));
+clearBtn.addEventListener('click', ()=> { convEl.innerHTML=''; });
+
+async function callOpenAI(messages, temperature=0.2, maxTokens=1000){
+    const body = {
+        model: "gpt-4",
+        messages,
+        temperature,
+        max_tokens: maxTokens,
+        top_p: 1.0
+    };
+
+    const resp = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + API_KEY
+        },
+        body: JSON.stringify(body)
+    });
+
+    if(!resp.ok){
+        const txt = await resp.text();
+        throw new Error("OpenAI error: " + resp.status + " - " + txt);
+    }
+    const data = await resp.json();
+    return data.choices[0].message.content;
+}
+
+function appendMessage(role, text){
+    const el = document.createElement('div');
+    el.className = 'msg';
+    el.innerHTML = `<strong>${role}:</strong>\n` + sanitize(text);
+    convEl.appendChild(el);
+    // typeset math (if any)
+    if (window.MathJax) {
+        MathJax.typesetPromise([el]).catch(()=>{/* ignore */});
+    }
+    convEl.scrollTop = convEl.scrollHeight;
+}
+
+// minimal sanitizer for display
+function sanitize(str){
+    return str
+        .replace(/&/g,'&amp;')
+        .replace(/</g,'&lt;')
+        .replace(/>/g,'&gt;')
+        .replace(/\n/g,'<br>');
+}
+
+askBtn.addEventListener('click', async ()=>{
+    const userText = promptEl.value.trim();
+    if(!userText) return;
+    appendMessage('User', userText);
+    appendMessage('System', 'Thinking...');
+
+    const systemPrompt = domainPrompts[domainEl.value] || domainPrompts.general;
+    const messages = [
+        { role: "system", content: systemPrompt + " Be concise and cite sources if facts are given." },
+        { role: "user", content: userText }
+    ];
+
+    try {
+        const temperature = Number(tempEl.value);
+        const reply = await callOpenAI(messages, temperature, 1200);
+        // replace the "Thinking..." system placeholder with assistant content
+        // remove last system "Thinking..." box
+        const boxes = convEl.querySelectorAll('.msg');
+        if(boxes.length){
+            const last = boxes[boxes.length-1];
+            if(last.innerText.startsWith('System: Thinking')) last.remove();
+        }
+        appendMessage('Assistant', reply);
+    } catch(e) {
+        // show error
+        const boxes = convEl.querySelectorAll('.msg');
+        if(boxes.length){
+            const last = boxes[boxes.length-1];
+            if(last.innerText.startsWith('System: Thinking')) last.remove();
+        }
+        appendMessage('Error', e.message);
+        console.error(e);
+    }
+});
+</script>
+</body>
+</html>
